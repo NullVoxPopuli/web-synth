@@ -1,450 +1,388 @@
 import { SOURCES } from "#synth/patch.ts";
 
-import { CHORUS, crush, FLANGER, free, higher, louder, synced, warping } from "./kit.ts";
-import { dirt, room, squash } from "./moving.ts";
+import { CHORUS, crush, DEEP_CHORUS, free, higher, PHASER, warping } from "./kit.ts";
 import {
+  bars,
   DRIVEN,
   PULSE,
   type Recipe,
   SAW,
   SINE,
   SQUARE,
+  steps,
   THIN_PULSE,
-  TO_MAIN,
   TRIANGLE,
 } from "./recipe.ts";
-import { type Design, kind, osc, uni } from "./sound.ts";
+import { type Rubber, rubber } from "./rubber.ts";
+import { uni } from "./sound.ts";
 import { line } from "./speech.ts";
 
-import type { Effect } from "./moving.ts";
+const { lfo, modWheel } = SOURCES;
 
-const { env, fixed, lfo, macro, modWheel } = SOURCES;
+const slap = rubber("Slap house");
 
-const slap = kind("Slap house", 125);
+const BOTH = { kick: 0.77, bass: 0.59 } satisfies Rubber;
+const HITS = { knock: [0.96, 38.9, 49], click: 0.21, clap: 0.99 } satisfies Rubber;
+const FIFTHS = { kParamUnisonStack: "kOctaveFifth2" };
 
-type Point = [x: number, y: number];
-type Snap = [start: number, end: number, height?: number];
-
-interface Bounce extends Omit<Design, "parts"> {
-  parts: ReturnType<typeof osc>[];
-  snaps?: Snap[];
-  length?: number;
-  snap?: number;
-  bend?: number;
-  kick?: number;
-  drop?: number;
-  clap?: number;
-}
-
-const eq = (low: number, lowGain: number, high: number, highGain: number): Effect => [
-  "FXEQ",
-  { kParamFreq1: low, kParamGain1: lowGain, kParamFreq2: high, kParamGain2: highGain },
+const SWELL: [x: number, y: number][] = [
+  [0, 0],
+  [100, 0],
+  [225, 0.32],
+  [245, 0.5],
+  [465, 0.42],
+  [480, 0],
 ];
-const trace = (snaps: Snap[], shape: (width: number, height: number) => Point[]) =>
-  line(
-    [0, 0],
-    ...snaps.flatMap(([start, end, height = 1]) => [
-      [start, 0] as Point,
-      ...shape(end - start, height).map(([x, y]): Point => [start + x * (end - start), y]),
-      [end, 0] as Point,
-    ]),
-    [1, 0],
-  );
-const levels = (snaps: Snap[]) =>
-  trace(snaps, (width, height) => [
-    [0.006 / width, height],
-    [0.6, height * 0.9],
-    [0.86, height * 0.7],
-  ]);
-const plucks = (snaps: Snap[]) =>
-  trace(snaps, (width, height) => [
-    [0.006 / width, height],
-    [0.045 / width, height * 0.55],
-    [0.12 / width, height * 0.2],
-    [0.9, 0.05],
-  ]);
-const bends = (snaps: Snap[]) =>
-  trace(snaps, (width, height) => [
-    [0.002 / width, height],
-    [0.05 / width, height * 0.4],
-    [0.13 / width, 0],
-  ]);
-const KICK = line([0, 0], [0.005, 1], [0.3, 0.85], [0.42, 0.45], [0.47, 0], [1, 0]);
-const DROP = line([0, 1], [0.03, 0.48], [0.07, 0.24], [0.13, 0.08], [0.21, 0], [1, 0]);
-const CLAP = line([0, 0], [0.5, 0], [0.503, 1], [0.54, 0.45], [0.62, 0.12], [0.72, 0], [1, 0]);
-const PUMP = line([0, 0], [0.12, 0.04], [0.42, 0.6], [0.6, 0.95], [0.96, 1], [1, 0]);
-const OFFBEAT: Snap[] = [[0.5, 0.95]];
-
-const bounce = (
-  name: string,
-  tags: string[],
-  volume: number,
-  {
-    parts,
-    snaps = OFFBEAT,
-    length = 1 / 4,
-    snap = 40,
-    bend = 7,
-    kick = 0,
-    drop = 26,
-    clap = 0,
-    sub = 0,
-    set = {},
-    curves,
-    moves = [],
-    ...design
-  }: Bounce,
-): Recipe => {
-  const drum = parts.length;
-  const voices = parts.map((_, id) => id);
-  const shapes: NonNullable<Design["curves"]> = {
-    0: plucks(snaps),
-    1: bends(snaps),
-    2: levels(snaps),
-  };
-
-  if (clap > 0) shapes[3] = CLAP;
-  if (kick > 0) Object.assign(shapes, { 7: KICK, 8: DROP });
-
-  return slap(
-    name,
-    [...(kick > 0 ? ["Hold one key", "Kick and bass"] : ["Offbeat"]), ...tags, "125 BPM"],
-    volume,
-    {
-      play: "mono",
-      shape: [0.0005, 1, 1, 0.05],
-      ...design,
-      parts: [
-        ...parts.map((part) => ({ ...part, volume: 0 })),
-        ...(kick > 0 ? [osc(SINE, 0, -1)] : []),
-      ],
-      sub: sub > 0 ? 0.001 : 0,
-      set: {
-        "LFO 0": { kParamRate: synced(length).kParamRate, kParamSmooth: 0 },
-        "LFO 1": { kParamRate: synced(length).kParamRate, kParamSmooth: 0 },
-        "LFO 2": { kParamRate: synced(length).kParamRate, kParamSmooth: 2 },
-        ...(kick > 0
-          ? {
-              "LFO 7": synced(1 / 4),
-              "LFO 8": { ...synced(1 / 4), kParamSmooth: 0 },
-              [`RoutingSlot ${drum}`]: { kParamRoutingDest: TO_MAIN },
-            }
-          : {}),
-        ...(clap > 0
-          ? {
-              "Oscillator 3": { kParamEnable: true, kParamVolume: 0 },
-              "NoiseOsc 3": { kParamNoiseType: "White" },
-              "RoutingSlot 3": { kParamRoutingDest: TO_MAIN },
-              "LFO 3": { ...synced(1 / 2), kParamSmooth: 0 },
-            }
-          : {}),
-        ...set,
-      },
-      curves: { ...shapes, ...curves },
-      moves: [
-        ...parts.map((part, id) => louder(lfo + 2, id, part.volume * 100)),
-        ...(bend === 0 ? [] : voices.map((id) => higher(lfo + 1, id, bend))),
-        ...(design.filter && snap !== 0
-          ? [[lfo, "VoiceFilter 0", "kParamFreq", snap] satisfies [number, string, string, number]]
-          : []),
-        ...(sub > 0 ? [louder(lfo + 2, 4, sub * 100)] : []),
-        ...(kick > 0 ? [louder(lfo + 7, drum, kick * 100), higher(lfo + 8, drum, drop)] : []),
-        ...(clap > 0 ? [louder(lfo + 3, 3, clap * 100)] : []),
-        ...moves,
-      ],
-    },
-  );
-};
 
 export const SLAP_HOUSE: Recipe[] = [
-  bounce("Rubber Band Theory", ["Bass", "Rubbery", "Punchy"], 0.59, {
-    parts: [osc(SAW, 0.8, -1), osc(SQUARE, 0.6, -1, { kParamFine: 5 })],
-    sub: 0.39,
+  slap("Rubber Band Theory", ["Hold one key", "Kick and bass", "Chord", "Pumping"], 0.71, {
+    ...BOTH,
+    ...HITS,
+    layer: {
+      more: { ...uni(6, 0.145, 60), ...FIFTHS },
+      filter: ["MgL12", 0.67],
+    },
+  }),
+  slap("Two Dives a Beat", ["Hold one key", "Kick and bass", "Deep", "Clean"], 0.72, {
+    ...BOTH,
+    knock: [0.6, 38.9, 40],
+    click: 0.12,
+  }),
+  slap("Elastic Waistband", ["Hold one key", "Kick and bass", "Organ", "Warm"], 0.71, {
+    ...BOTH,
+    ...HITS,
+    clap: 0.5,
+    layer: { shape: SINE, octave: 2, volume: 1.6, warp: ["kFM_OSC", 0.12] },
+    second: { shape: SINE, octave: 2, volume: 1.4, more: { kParamPitch: 7 } },
+    fx: [["FXChorus", { kParamWet: 40, kParamRate: 5.5, kParamDepth: 6 }]],
+    tone: [1500, 6],
+  }),
+  slap("Bungee Cord Instructor", ["Hold one key", "Kick and bass", "Minor", "Plucky"], 0.66, {
+    ...BOTH,
+    ...HITS,
+    clap: 0.7,
+    slowness: 1.5,
+    layer: {
+      shape: SQUARE,
+      octave: 2,
+      volume: 1.3,
+      more: uni(3, 0.08, 60),
+      filter: ["LadderAcid", 0.35, 45, 30],
+      opens: 85,
+      envelope: [
+        [0, 0],
+        [120, 0],
+        [122, 0.35],
+        [180, 0.05],
+        [240, 0],
+        [242, 0.8],
+        [330, 0.2],
+        [358, 0.05],
+        [360, 0.5],
+        [440, 0.05],
+        [480, 0],
+      ],
+    },
+    second: { shape: SQUARE, octave: 2, volume: 1.1, more: { kParamPitch: 3 } },
+  }),
+  slap("Weightlifter on a Trampoline", ["Hold one key", "Kick and bass", "Distorted"], 0.55, {
     kick: 0.95,
+    bass: 0.85,
+    ...HITS,
+    octave: 0.75,
+    drive: ["kHardClip", 45, 85],
+    layer: {
+      shape: DRIVEN,
+      octave: 0,
+      more: uni(5, 0.18, 60),
+      warp: ["kSync", 0.3],
+      filter: ["Scream3LP", 0.45, 35, 50],
+      opens: 60,
+    },
+  }),
+  slap("Slingshot Basement", ["Hold one key", "Kick and bass", "Galloping", "Acid"], 0.64, {
+    ...BOTH,
+    ...HITS,
     clap: 0.4,
-    filter: ["MgL24", 0.25, 14, 40],
-    snap: 60,
-    bend: 15,
-    fx: [dirt("kTube", 35, 55), eq(75, 2, 520, 4), squash(30)],
-  }),
-  bounce("Bungee Cord Instructor", ["Bass", "Spring", "Boing"], 0.62, {
-    parts: [osc(SINE, 0.95, 0, {}, ["kFM_OSC", 0.5]), osc(SINE, 0.5, 1, { kParamPitch: 7 })],
-    sub: 0.28,
-    kick: 0.9,
-    filter: ["CombN", 0.55, 60, 30],
-    snap: 20,
-    bend: 0,
-    fx: [dirt("kSoftSat", 45, 60), eq(180, 3, 1500, 3), squash(30)],
-    set: { "LFO 5": synced(1 / 4) },
-    curves: {
-      5: line(
-        [0, 0.5],
-        [0.5, 0.5],
-        [0.505, 1],
-        [0.55, 0.1],
-        [0.6, 0.85],
-        [0.66, 0.24],
-        [0.72, 0.7],
-        [0.79, 0.38],
-        [0.87, 0.56],
-        [1, 0.5],
-      ),
+    sustain: 0.6,
+    layer: {
+      shape: SAW,
+      octave: 0,
+      volume: 1.4,
+      filter: ["LadderAcid", 0.3, 78, 55],
+      opens: 70,
+      envelope: [
+        [0, 0],
+        [178, 0],
+        [180, 0.35],
+        [236, 0.1],
+        [240, 0.65],
+        [340, 0.15],
+        [358, 0.1],
+        [360, 0.9],
+        [470, 0.1],
+        [480, 0],
+      ],
     },
-    moves: [0, 1].flatMap((id) => [higher(lfo + 5, id, 24), higher(fixed, id, -12)]),
   }),
-  bounce("Slingshot Basement", ["Bass", "Galloping", "Dark"], 0.63, {
-    parts: [
-      osc(SQUARE, 0.8, -1, {}, ["kFMP_OSC", 0.3]),
-      osc(PULSE, 0.5, -1, { kParamFine: -6 }, ["kPWM", 0.2]),
-    ],
-    snaps: [
-      [0.5, 0.7, 0.8],
-      [0.75, 0.96, 1],
-    ],
-    sub: 0.36,
-    kick: 0.95,
-    filter: ["B24", 0.4, 55, 60],
-    snap: 46,
-    bend: 5,
-    fx: [dirt("kDiode1", 40, 60), eq(90, 3, 900, 3), squash(35)],
+  slap("Taffy Puller", ["Hold one key", "Kick and bass", "Vowel", "Talking"], 0.64, {
+    ...BOTH,
+    ...HITS,
+    layer: {
+      shape: THIN_PULSE,
+      octave: 1,
+      volume: 2.2,
+      more: uni(3, 0.07, 50),
+      filter: ["FormantTWB", 0, 45, 30],
+      opens: 0,
+    },
+    set: { "LFO 6": { kParamRate: bars(1 / 2), kParamSmooth: 8 } },
+    curves: { 6: line([0, 0], [0.25, 0.1], [0.45, 0.95], [0.6, 0.5], [0.75, 0.2], [1, 0.8]) },
+    moves: [[lfo + 6, "VoiceFilter 0", "kParamFreq", 90]],
   }),
-  bounce("Elastic Waistband", ["Bass", "Octaves", "Funny"], 0.67, {
-    parts: [osc(THIN_PULSE, 0.8, 0, uni(5, 0.14), ["kBendNeg", 0.3]), osc(TRIANGLE, 0.7, -1)],
-    snaps: [
-      [0.125, 0.23, 0.7],
-      [0.375, 0.48, 0.8],
-      [0.75, 0.98, 1],
-    ],
-    length: 1 / 2,
-    sub: 0.22,
-    kick: 0.9,
-    filter: ["HB12", 0.36, 45, 40],
-    snap: 40,
-    bend: -9,
-    fx: [CHORUS, dirt("kTube", 30, 50), eq(180, 3, 1600, 8), squash(25)],
-    set: { "LFO 5": synced(1 / 2) },
-    curves: { 5: line([0, 0], [0.6, 0], [0.601, 1], [1, 1]) },
-    moves: [0, 1].map((id) => higher(lfo + 5, id, 12)),
+  slap("Trampoline Park at Closing Time", ["Hold one key", "Kick and bass", "Octaves"], 0.69, {
+    ...BOTH,
+    ...HITS,
+    clap: 0.3,
+    octave: 0.8,
+    layer: {
+      shape: PULSE,
+      octave: 1,
+      volume: 0.9,
+      more: uni(4, 0.12, 70),
+      warp: ["kPWM", 0.2],
+      filter: ["B12", 0.6, 35, 20],
+      opens: 40,
+    },
+    set: { "LFO 6": { kParamRate: bars(1), kParamSmooth: 0 } },
+    curves: { 6: steps(0, 0, 0, 0.58, 0, 1, 0, 0.83) },
+    moves: [0, 2, 4].map((id) => higher(lfo + 6, id, 12)),
   }),
-  bounce("Weightlifter on a Trampoline", ["Bass", "Distorted", "Heavy"], 0.55, {
-    parts: [
-      osc(SAW, 0.9, -1, uni(3, 0.1, 40), ["kFM_OSC", 0.12]),
-      osc(SQUARE, 0.7, -1, { kParamFine: 7 }),
-    ],
-    sub: 0.39,
+  slap("Rubber Duck Workout", ["Hold one key", "Kick and bass", "Squeaky", "Funny"], 0.71, {
+    ...BOTH,
+    ...HITS,
+    layer: {
+      shape: SAW,
+      octave: 2,
+      volume: 1.1,
+      warp: ["kSync", 0.35],
+      filter: ["B24", 0.62, 55, 30],
+      opens: 30,
+      envelope: [
+        [0, 0],
+        [236, 0],
+        [240, 0.5],
+        [300, 0.25],
+        [380, 0.45],
+        [450, 0],
+        [480, 0],
+      ],
+    },
+    set: { "LFO 6": { kParamRate: bars(1 / 4), kParamSmooth: 3 } },
+    curves: { 6: line([0, 0], [0.5, 0], [0.55, 0.9], [0.68, 0.3], [0.8, 1], [0.95, 0.2], [1, 0]) },
+    moves: [higher(lfo + 6, 2, 10), warping(lfo + 6, 2, 40)],
+  }),
+  slap("Kangaroo Night Shift", ["Hold one key", "Kick and bass", "Swing", "Bells"], 0.69, {
+    ...BOTH,
+    ...HITS,
+    clap: 0.35,
+    layer: {
+      shape: SINE,
+      octave: 3,
+      volume: 1.1,
+      warp: ["kFMP_SUB", 0.35],
+      envelope: [
+        [0, 0],
+        [158, 0],
+        [160, 0.5],
+        [230, 0.05],
+        [240, 0.3],
+        [300, 0.05],
+        [398, 0],
+        [400, 0.75],
+        [470, 0.1],
+        [480, 0],
+      ],
+    },
+    set: { "LFO 6": { kParamRate: bars(1 / 2), kParamSmooth: 0 } },
+    curves: { 6: steps(0, 0.25, 0.58, 0, 0.83, 1) },
+    moves: [higher(lfo + 6, 2, 12)],
+    tone: [2600, 3],
+  }),
+  slap("Duck, Kick, Repeat", ["Bass", "Offbeat", "Add your own kick"], 0.67, {
+    bass: 0.8,
+    knock: [0.96, 38.9, 49],
+    click: 0.2,
+    layer: {
+      more: { ...uni(4, 0.1, 40), ...FIFTHS },
+      filter: ["MgL18", 0.45, 10, 20],
+      opens: 70,
+      envelope: [
+        [0, 0],
+        [239, 0],
+        [241, 0.75],
+        [290, 0.3],
+        [440, 0.18],
+        [476, 0],
+        [480, 0],
+      ],
+    },
+  }),
+  slap("Yo-Yo Repair Shop", ["Bass", "Slide", "Wobbly", "Hold one key"], 0.6, {
+    bass: 0.85,
+    kick: 0.85,
+    slowness: 3.4,
+    octave: 0.8,
+    drive: ["kTube", 60, 80],
+    layer: {
+      shape: TRIANGLE,
+      octave: 0,
+      volume: 1.5,
+      warp: ["kFMP_SUB", 0.5],
+      filter: ["L18", 0.6, 25, 40],
+      opens: 20,
+    },
+    moves: [higher(lfo + 1, 2, 19)],
+  }),
+  slap("Everything Ducks for the Kick", ["Chords", "Pumping", "Wide", "Add your own kick"], 0.53, {
+    isPoly: true,
+    layer: {
+      octave: 0,
+      volume: 1.7,
+      more: uni(9, 0.17, 90),
+      filter: ["MgL12", 0.66, 5],
+      envelope: SWELL,
+      opens: 40,
+    },
+    second: { shape: SAW, octave: -1, volume: 1.6, more: uni(5, 0.1, 50) },
+    drive: ["kSoftSat", 30, 50],
+    fx: [CHORUS],
+    release: 0.12,
+  }),
+  slap("Inflatable Pool Organ", ["Chords", "Organ", "Pumping", "Warm"], 0.53, {
+    isPoly: true,
+    layer: {
+      shape: SINE,
+      octave: 0,
+      volume: 1.5,
+      warp: ["kFM_OSC", 0.2],
+      envelope: [
+        [0, 0],
+        [232, 0],
+        [236, 0.62],
+        [400, 0.45],
+        [455, 0],
+        [480, 0],
+      ],
+    },
+    second: { shape: SINE, octave: 1, volume: 1.2, more: { kParamPitch: 7 } },
+    drive: ["kTube", 60, 80],
+    fx: [["FXChorus", { kParamWet: 45, kParamRate: 6, kParamDepth: 7 }]],
+    tone: [1800, 7],
+  }),
+  slap("Suspension Bridge at Rush Hour", ["Chords", "Strings", "Pumping", "Slow"], 0.44, {
+    isPoly: true,
+    layer: {
+      shape: SAW,
+      octave: 1,
+      volume: 1.4,
+      more: { ...uni(8, 0.2, 100), kParamDetuneMode: "kDetuneRandom" },
+      filter: ["LPH12", 0.55, 20],
+      opens: 45,
+      envelope: [
+        [0, 0],
+        [60, 0],
+        [250, 0.25],
+        [400, 0.7],
+        [472, 0.8],
+        [480, 0],
+      ],
+    },
+    second: {
+      shape: SQUARE,
+      octave: -1,
+      volume: 1,
+      more: uni(3, 0.09, 40),
+      warp: ["kPWM", 0.2],
+    },
+    drive: ["kSoftSat", 25, 40],
+    fx: [DEEP_CHORUS, PHASER],
+    release: 0.2,
+  }),
+  slap("Sidechain Therapy", ["Chords", "Pumping", "Lo-fi", "Breathing"], 0.5, {
+    isPoly: true,
+    layer: {
+      shape: TRIANGLE,
+      octave: 0,
+      volume: 2,
+      more: uni(4, 0.1, 80),
+      warp: ["kAM_NOISE", 0.35],
+      filter: ["LB12", 0.6, 30],
+      envelope: SWELL,
+      opens: 40,
+    },
+    second: { shape: PULSE, octave: 0, volume: 0.9, more: uni(4, 0.13, 80) },
+    drive: ["kDiode1", 30, 50],
+    fx: [crush(24, 55)],
+    set: { "LFO 6": free(0.6) },
+    moves: [0, 1, 2].map((id) => [lfo + 6, `Oscillator ${id}`, "kParamFine", 9]),
+    release: 0.12,
+  }),
+  slap("Slap of the Day", ["Bass", "Single hit", "Punchy", "Chord"], 0.67, {
+    isOnce: true,
+    bass: 0.8,
+    knock: [0.96, 38.9, 49],
+    click: 0.25,
+    layer: {
+      more: { ...uni(6, 0.145, 60), ...FIFTHS },
+      filter: ["MgL12", 0.6, 5],
+      opens: 45,
+      envelope: [
+        [0, 0],
+        [3, 0.6],
+        [90, 0.35],
+        [230, 0.25],
+        [400, 0],
+      ],
+    },
+  }),
+  slap("Squash Ball Kick", ["Kick", "Single hit", "Dive", "Deep"], 0.67, {
+    isOnce: true,
     kick: 1,
-    drop: 34,
-    clap: 0.55,
-    filter: ["Scream3LP", 0.4, 40, 60],
-    snap: 42,
-    bend: 12,
-    fx: [dirt("kHardClip", 40, 60), eq(85, 3, 1800, 3), squash(50)],
+    knock: [0.8, 38.9, 30],
+    click: 0.35,
+    drive: ["kSoftSat", 45, 70],
   }),
-  bounce("Kangaroo Night Shift", ["Bass", "Swing", "Ghost notes"], 0.69, {
-    parts: [
-      osc(SINE, 0.95, -1, {}, ["kFM_OSC", 0.3]),
-      osc(TRIANGLE, 0.6, 1, {}, ["kFMP_NOISE", 0.05]),
-    ],
-    snaps: [
-      [0.29, 0.38, 0.3],
-      [0.5, 0.74, 1],
-      [0.79, 0.93, 0.55],
-    ],
-    sub: 0.28,
-    kick: 0.9,
-    filter: ["LadderMg", 0.52, 25, 30],
-    snap: 38,
-    bend: 4,
-    fx: [dirt("kSoftSat", 35, 55), eq(180, 3, 1800, 9), squash(25), room(8, 25)],
-    moves: [warping(lfo, 0, 40)],
+  slap("Rubber Glove Snap", ["Bass", "Single hit", "Slap", "Snappy"], 0.6, {
+    isOnce: true,
+    bass: 0.75,
+    octave: 0.9,
+    sustain: 0.35,
+    knock: [1, 31, 85],
+    click: 0.75,
+    slowness: 0.7,
+    drive: ["kHardClip", 40, 70],
+    tone: [3000, 6],
   }),
-  bounce("Duck, Kick, Repeat", ["Bass", "Clean", "Round"], 0.62, {
-    parts: [osc(TRIANGLE, 1, -1), osc(SAW, 0.45, 0, uni(4, 0.1))],
-    sub: 0.39,
-    filter: ["L24", 0.4, 10, 25],
-    snap: 44,
-    bend: 12,
-    fx: [dirt("kSoftSat", 30, 50), eq(200, 3, 1000, 9), squash(30)],
-  }),
-  bounce("Taffy Puller", ["Bass", "Vowel", "Talking"], 0.67, {
-    parts: [osc(SAW, 0.9, -1), osc(THIN_PULSE, 0.6, -1, uni(3, 0.07, 40))],
-    snaps: [[0.5, 0.99]],
-    sub: 0.33,
-    filter: ["FormantTWO", 0.15, 55, 50],
-    snap: 0,
-    bend: -5,
-    fx: [dirt("kTube", 40, 60), eq(120, 5, 2400, 3), squash(35)],
-    set: { "LFO 5": synced(1 / 4) },
-    curves: { 5: line([0, 0], [0.5, 0], [0.7, 0.8], [0.85, 0.35], [1, 0.9]) },
-    moves: [[lfo + 5, "VoiceFilter 0", "kParamFreq", 70]],
-  }),
-  bounce("Yo-Yo Repair Shop", ["Bass", "Slide", "Wobbly"], 0.53, {
-    parts: [
-      osc(SQUARE, 0.8, -1, {}, ["kBendPos", 0.3]),
-      osc(SAW, 0.5, -1, { ...uni(4, 0.12), kParamPitch: 7 }),
-    ],
-    snaps: [[0.02, 0.97]],
-    sub: 0.33,
-    filter: ["MgL12", 0.46, 30, 40],
-    snap: 0,
-    bend: 0,
-    fx: [dirt("kDiode2", 25, 50), eq(200, 3, 1500, 9)],
-    set: { "LFO 5": synced(1 / 4) },
-    curves: { 5: line([0, 1], [0.2, 0.35], [0.5, 0], [0.8, 0.3], [1, 1]) },
-    moves: [
-      higher(lfo + 5, 0, -12),
-      higher(lfo + 5, 1, -12),
-      higher(lfo + 5, 4, -5),
-      [lfo + 5, "VoiceFilter 0", "kParamFreq", -28],
-      warping(lfo + 5, 0, 40),
-    ],
-  }),
-  bounce("Metal Ruler Off the Desk", ["Bass", "Metallic", "Slap"], 0.58, {
-    parts: [
-      osc(SINE, 0.9, -1, {}, ["kFM_OSC", 0.2]),
-      osc(SINE, 0.45, 1, { kParamCoarsePit: 4.4 }, ["kFMP_OSC", 0.3]),
-    ],
-    sub: 0.39,
-    bend: 3,
-    filter: ["LPH12", 0.59, 20, 45],
-    snap: 33,
-    fx: [dirt("kDiode1", 20, 40), eq(110, 4, 3200, 4), squash(30)],
-    moves: [warping(lfo, 0, 65), warping(lfo, 1, 40)],
-  }),
-  slap("Everything Ducks for the Kick", ["Pad", "Chords", "Pumping", "Wide"], 0.57, {
-    parts: [
-      osc(SAW, 0.75, -1, uni(9, 0.16)),
-      osc(SAW, 0.6, 0, uni(9, 0.2)),
-      osc(SQUARE, 0.35, -1, uni(3, 0.08)),
-    ],
-    sub: 0.19,
-    filter: ["L12", 0.56, 10, 20],
-    shape: [0.002, 1, 1, 0.12],
-    gate: [1 / 4, PUMP],
-    fx: [CHORUS, eq(180, 3, 3800, 3), squash(35)],
-    set: { "RoutingSlot 4": { kParamRoutingDest: TO_MAIN }, "LFO 5": synced(1 / 4) },
-    curves: { 5: PUMP },
-    moves: [[lfo + 5, "VoiceFilter 0", "kParamFreq", 18]],
-  }),
-  slap("Inflatable Pool Organ", ["Organ", "Chords", "Offbeat", "Warm"], 0.48, {
-    parts: [osc(SINE, 0.9, -1), osc(SINE, 0.65, 0, { kParamPitch: 7 }), osc(SINE, 0.5, 1)],
-    sub: 0.25,
-    shape: [0.001, 1, 1, 0.05],
-    gate: [1 / 4, line([0, 0], [0.5, 0], [0.507, 1], [0.8, 0.8], [0.93, 0], [1, 0])],
-    fx: [
-      ["FXChorus", { kParamWet: 35, kParamRate: 5.5, kParamDepth: 6 }],
-      dirt("kTube", 45, 70),
-      eq(300, 3, 1800, 9),
-    ],
-    set: {
-      "RoutingSlot 4": { kParamRoutingDest: TO_MAIN },
-      "LFO 5": { ...synced(1 / 4), kParamSmooth: 0 },
+  slap("Silicone Wallet", ["Bass", "Single hit", "Hollow", "Bendy"], 0.65, {
+    isOnce: true,
+    bass: 0.85,
+    slowness: 3,
+    octave: 0.3,
+    layer: {
+      shape: SQUARE,
+      octave: 0,
+      volume: 1.5,
+      filter: ["B12", 0.35, 60, 45],
+      opens: 55,
+      envelope: [
+        [0, 0],
+        [3, 0.8],
+        [70, 0.35],
+        [260, 0.2],
+        [400, 0],
+      ],
     },
-    curves: { 5: bends(OFFBEAT) },
-    moves: [0, 1, 2].map((id) => higher(lfo + 5, id, 5)),
-  }),
-  slap("Suspension Bridge Reese", ["Bass", "Reese", "Pumping", "Rolling"], 0.57, {
-    parts: [
-      osc(SAW, 0.85, -1, uni(2, 0.24, 60)),
-      osc(DRIVEN, 0.6, -1, uni(3, 0.19, 60)),
-      osc(SAW, 0.4, 0, uni(4, 0.2)),
-    ],
-    play: "glide",
-    glide: 0.09,
-    sub: 0.33,
-    filter: ["LN12", 0.59, 30, 50],
-    shape: [0.002, 1, 1, 0.06],
-    gate: [1 / 4, line([0, 0], [0.2, 0.15], [0.35, 0.9], [0.5, 1], [0.97, 1], [1, 0])],
-    fx: [dirt("kTube", 45, 60), FLANGER, eq(95, 3, 1500, 3), squash(40)],
-    set: { "RoutingSlot 4": { kParamRoutingDest: TO_MAIN }, "LFO 5": synced(1 / 2) },
-    curves: { 5: line([0, 0], [0.5, 1], [1, 0]) },
-    moves: [[lfo + 5, "VoiceFilter 0", "kParamFreq", 26]],
-  }),
-  slap("Slap of the Day", ["Bass", "Pluck", "Single hit", "Punchy"], 0.47, {
-    parts: [
-      osc(SAW, 0.75, -1, {}, ["kEvenOdd", 0.8]),
-      osc(PULSE, 0.6, -1, { kParamFine: 4 }),
-      osc(SQUARE, 0.5, 1, { kParamFine: -5 }),
-    ],
-    play: "mono",
-    sub: 0.39,
-    filter: ["LP12", 0.42, 35, 50],
-    opens: [58, 0.16],
-    shape: [0.0005, 0.7, 0.25, 0.06],
-    falls: [12, 0.05],
-    hiss: [30],
-    fx: [dirt("kDiode1", 35, 55), eq(90, 3, 1500, 7), squash(35)],
-  }),
-  slap("Silicone Wallet", ["Bass", "Pluck", "Hollow", "Single hit"], 0.67, {
-    parts: [osc(SQUARE, 0.9, -1), osc(SQUARE, 0.5, 0, { kParamPitch: 7 })],
-    play: "mono",
-    sub: 0.3,
-    filter: ["B12", 0.3, 45, 55],
-    opens: [38, 0.22],
-    shape: [0.0005, 0.6, 0.15, 0.06],
-    falls: [-7, 0.09],
-    fx: [dirt("kSoftSat", 55, 80), eq(160, 4, 1300, 9), squash(25)],
-  }),
-  slap("Rubber Glove Snap", ["Bass", "Slap", "Snappy", "Single hit"], 0.54, {
-    parts: [
-      osc(TRIANGLE, 0.9, -1, {}, ["kFM_NOISE", 0.05]),
-      osc(THIN_PULSE, 0.5, 0, {}, ["kSync", 0.1]),
-    ],
-    play: "mono",
-    sub: 0.39,
-    shape: [0.0005, 0.45, 0, 0.05],
-    falls: [24, 0.028],
-    hiss: [90, "White"],
-    filter: ["HP12", 0.15, 20, 30],
-    fx: [dirt("kHardClip", 25, 45), eq(100, 4, 2900, 5), squash(45)],
-    set: {
-      "LFO 5": free(1.4),
-      "Env 3": { kParamAttack: 0.012, kParamDecay: 0.018, kParamSustain: 0 },
-    },
-    moves: [warping(env + 1, 1, 60)],
-  }),
-  slap("Bubble Wrap Subwoofer", ["Bass", "Sub", "Single hit", "Round"], 0.49, {
-    parts: [osc(SINE, 1, -1, {}, ["kBendPos", 0.12]), osc(SQUARE, 0.4, 0, {}, ["kFMP_OSC", 0.2])],
-    play: "mono",
-    sub: 0.28,
-    shape: [0.0005, 0.9, 0.3, 0.07],
-    falls: [19, 0.11],
-    fx: [crush(12, 45), dirt("kTube", 45, 65), eq(200, 5, 1300, 5)],
-  }),
-  slap("Nasal Slap Therapy", ["Bass", "Nasal", "Sync", "Single hit"], 0.59, {
-    parts: [osc(SAW, 0.85, -1, {}, ["kSync", 0.45]), osc(SAW, 0.5, -1, uni(4, 0.12))],
-    play: "mono",
-    sub: 0.85,
-    filter: ["LB12", 0.54, 40, 45],
-    opens: [22, 0.3],
-    shape: [0.0005, 0.9, 0.4, 0.06],
-    fx: [dirt("kTube", 35, 50), crush(20, 35), eq(100, 4, 1900, 4)],
-    moves: [warping(env + 1, 0, 35), warping(modWheel, 0, 30)],
-  }),
-  slap("Donk on Vacation", ["Bass", "Donk", "Pipe", "Single hit"], 0.61, {
-    parts: [
-      osc(SINE, 1, 0, {}, ["kFM_OSC", 0.16]),
-      osc(SINE, 0.5, 1, { kParamPitch: 5 }),
-      osc(TRIANGLE, 0.7, -1),
-    ],
-    play: "mono",
-    sub: 0.19,
-    shape: [0.0005, 0.38, 0, 0.08],
-    falls: [9, 0.035],
-    fx: [dirt("kSoftSat", 40, 60), eq(300, 4, 1500, 9), room(9, 20)],
-    set: { "Env 1": { kParamAttack: 0, kParamDecay: 0.06, kParamSustain: 0 } },
-    moves: [warping(env + 1, 0, 60), warping(macro + 2, 0, 35)],
-    macros: ["Clang"],
-  }),
-  slap("Pinball Rubber Bass", ["Bass", "Resonating", "Pluck", "Glide"], 0.53, {
-    parts: [osc(SQUARE, 0.8, -1), osc(TRIANGLE, 0.6, 1, {}, ["kRM_OSC", 0.6])],
-    play: "glide",
-    glide: 0.05,
-    sub: 0.33,
-    filter: ["Phase24P", 0.4, 70, 45],
-    opens: [45, 0.3],
-    shape: [0.0005, 0.8, 0.35, 0.06],
-    fx: [dirt("kDiode2", 30, 50), eq(95, 3, 1400, 3), squash(35)],
-    moves: [warping(env + 1, 1, -50), [modWheel, "VoiceFilter 0", "kParamReso", 20]],
+    moves: [higher(lfo + 1, 2, 12), [modWheel, "VoiceFilter 0", "kParamReso", 20]],
   }),
 ];
